@@ -15,7 +15,7 @@ person clicks **Turn it on** inside Bipolar.
 - **The source code** (a folder with `package.json`, `main.js`, `renderer/`, for example a
   GitHub download or `git clone https://github.com/amoghgg/bipolar-mac`): go to step 2S.
 
-The app runs on macOS 12 or newer, on both Apple Silicon and Intel Macs.
+The app runs on macOS 13 (Ventura) or newer, on both Apple Silicon and Intel Macs.
 
 ## 2. Install the app from the zip
 
