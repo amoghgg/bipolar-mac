@@ -25,6 +25,9 @@ const git = (...a) => execFileSync('git', ['-C', ROOT, ...a], { encoding: 'utf8'
       dir: ROOT, name: 'Bipolar', platform: 'darwin', arch: 'universal', out: path.join(ROOT, 'dist', 'release'), overwrite: true,
       icon: path.join(ROOT, 'build', 'icon.icns'), appBundleId: 'com.amoghbajpai.switchboard', appVersion: pkg.version,
       buildVersion: info.commit, extendInfo: path.join(ROOT, 'build', 'Info.extra.plist'), asar: false, prune: true,
+      // node-pty already ships both Mac builds side by side (prebuilds/darwin-arm64 and -x64), and
+      // each copy is the same in both halves, so the universal stitcher keeps one as is.
+      osxUniversal: { x64ArchFiles: '**/node_modules/node-pty/**/{*.node,spawn-helper}' },
       ignore: [/^\/dist/, /^\/\.git/, /^\/scripts/, /prebuilds\/win32-/, /\.pdb$/],
     });
     const app = path.join(out, 'Bipolar.app');
