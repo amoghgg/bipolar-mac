@@ -196,7 +196,7 @@ function request(msg) {
 function onDaemonLine(line) {
   let m;
   try { m = JSON.parse(line); } catch { return; }
-  if (m.t === 'hello') { pending.get('hello')?.(m); pending.delete('hello'); return; }
+  if (m.t === 'hello') { for (const fn of helloWaiters.splice(0)) fn(m); return; }
   if (m.rid && pending.has(m.rid)) { pending.get(m.rid)(m); pending.delete(m.rid); return; }
   if (!win || win.isDestroyed()) return;
   if (m.t === 'data') win.webContents.send('pty:data', m.id, m.d);
@@ -204,11 +204,21 @@ function onDaemonLine(line) {
   else if (m.t === 'procs') win.webContents.send('pty:procs', m.procs);
 }
 
+// Everyone waiting for a hello gets the next one (two at once used to overwrite each other).
+const helloWaiters = [];
 function hello(s = sock) {
   return new Promise((resolve) => {
-    pending.set('hello', resolve);
+    if (!s || s.destroyed) return resolve({ error: 'Session service is not connected.', panes: [] });
+    helloWaiters.push(resolve);
     s.write(JSON.stringify({ t: 'hello' }) + '\n');
   });
+}
+// The connection dropped: answer every request still waiting, so nothing (a new tab, a split,
+// a reattach) hangs forever. The window reattaches or restarts those panes on reconnect.
+function failPending() {
+  for (const fn of pending.values()) fn({ error: 'The session service restarted.' });
+  pending.clear();
+  for (const fn of helloWaiters.splice(0)) fn({ error: 'The session service restarted.', panes: [] });
 }
 
 async function connectDaemon() {
@@ -234,10 +244,11 @@ async function connectDaemon() {
     }
   });
   s.on('close', () => {
-    if (sock === s) sock = null;
+    if (sock === s) { sock = null; failPending(); }
     if (!app.isQuitting) setTimeout(() => connectDaemon().then(() => win?.webContents.send('daemon:reconnected')).catch(() => {}), 500);
   });
   const h = await hello(s);
+  if (h.error) throw new Error(h.error);
   // A daemon from an older build with nothing running gets replaced; one with live
   // sessions is kept so nothing is ever killed by an update.
   if (h.version !== DAEMON_VERSION && h.panes.length === 0) {

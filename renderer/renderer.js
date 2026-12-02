@@ -1918,8 +1918,16 @@ sb.onWindowFocus((f) => {
   windowFocused = f;
   if (f) { const p = focusedPane(); if (p?.unread) { p.unread = null; renderAttention(); } p?.term.focus(); }
 });
+// The session service came back (it restarted, or the connection dropped). Live shells reattach
+// with their screen; a pane whose shell is gone (or never started because the service went away
+// mid-start) gets a new one, and a Claude conversation in it resumes, so no tab stays blank.
 sb.onReconnected(async () => {
-  for (const p of panes.values()) await attachPane(p);
+  for (const p of [...panes.values()]) {
+    if (p.exited || (await attachPane(p))) continue;
+    const tb = tabOf(p.id);
+    await spawnPane(p, p.claudeSession && p.claudeRunning
+      ? orElse(claudeCmd(tb, `${agentArg(p)}--resume ${p.claudeSession}`), claudeCmd(tb, `${agentArg(p)}--session-id ${p.claudeSession}`)) : null);
+  }
   sb.procsNow();
 });
 window.addEventListener('resize', debounce(() => { const t = currentTab(); if (t) refit(t); }, 60));
