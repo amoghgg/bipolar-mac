@@ -59,7 +59,7 @@ contextBridge.exposeInMainWorld('sb', {
     remember: (img) => ipcRenderer.invoke('face:remember', img),
     reset: () => ipcRenderer.invoke('face:reset'),
   },
-  touchId: () => ipcRenderer.invoke('touchid'),
+  touchId: (o) => ipcRenderer.invoke('touchid', o),
   cameraAccess: () => ipcRenderer.invoke('camera:access'),
   onLock: on('portal:lock'),
   onWake: on('portal:wake'),

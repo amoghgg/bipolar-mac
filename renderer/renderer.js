@@ -1661,6 +1661,9 @@ function openSettings() {
   $('#set-meta').checked = cfg.ui.optionIsMeta;
   $('#set-notify').checked = cfg.ui.notify;
   $('#set-name').value = cfg.ui.name || '';
+  $('#set-lock').checked = cfg.ui.lock !== false;
+  $('#set-lock-row').hidden = !env.lock;
+  $('#set-build').textContent = `Bipolar ${env.version}${env.build?.commit ? ` · ${env.build.commit}` : ''}${env.build?.dev ? ' (dev)' : ''}`;
   renderLights();
   $('#hooks-state').innerHTML = env.hooks
     ? 'On. Claude reports exactly when it is working, waiting for permission, or done.'
@@ -1675,9 +1678,9 @@ async function turnOnHooks() {
   if (!$('#settings').hidden) openSettings();
 }
 document.addEventListener('click', (e) => { if (e.target.closest('#hooks-on')) { e.stopPropagation(); turnOnHooks(); } }, true);
-// Windows: ask once on first launch, because nobody goes looking in Settings.
+// Ask once on first launch, because nobody goes looking in Settings.
 async function offerHooks() {
-  if (!IS_WIN || env.hooks || cfg.ui.hooksOffered) return;
+  if (env.hooks || cfg.ui.hooksOffered) return;
   cfg.ui.hooksOffered = true;
   persist();
   const ok = await confirmBox({
@@ -1704,6 +1707,13 @@ $('#set-meta').addEventListener('change', (e) => {
   persist();
 });
 $('#set-notify').addEventListener('change', (e) => { cfg.ui.notify = e.target.checked; persist(); });
+const lockOn = () => !!env.lock && cfg.ui.lock !== false;
+$('#set-lock').addEventListener('change', (e) => {
+  cfg.ui.lock = e.target.checked;
+  persist();
+  if (lockOn()) { Portal.enable(); toast(`Bipolar locks when it opens, when the Mac sleeps, and with ${keyLabel('⌘L')}.`); }
+  else Portal.disable();
+});
 $('#set-name').addEventListener('change', (e) => {
   const n = e.target.value.trim();
   if (!n) { e.target.value = cfg.ui.name || ''; return; }
@@ -1753,6 +1763,7 @@ function toast(text) {
 
 // ------------------------------------------------------------------ menu & keys
 function menuAction(action, arg) {
+  if (typeof Portal !== 'undefined' && Portal.locked) return; // the lock screen ignores every shortcut
   const t = currentTab();
   const p = focusedPane();
   const proj = t ? { name: t.name, path: p?.path || t.path } : { name: 'Home', path: '~' };
@@ -1781,7 +1792,7 @@ function menuAction(action, arg) {
     case 'font': setFont(arg); break;
     case 'settings': openSettings(); break;
     case 'quit-all': confirmQuitAll(); break;
-    case 'lock': if (!IS_WIN) Portal.lock(); break;
+    case 'lock': if (lockOn()) Portal.lock(); else toast('The lock is off. Turn it on in Settings.'); break;
     case 'compose': openComposer(); break;
     case 'archive': archiveTask(t); break;
     case 'changes': openDrawer(); break;
@@ -1967,9 +1978,11 @@ if (IS_WIN) {
     onOpen: () => { focusedPane()?.term.focus(); const t = currentTab(); if (t) requestAnimationFrame(() => refit(t)); },
     name: cfg.ui.name, suggest: env.accountName,
     onName: (n) => { cfg.ui.name = n; persist(); },
+    enabled: lockOn(), face: env.face,
   });
-  // Windows build: no lock screen at all, straight into work.
-  if (IS_WIN) { $('#portal').hidden = true; document.body.classList.remove('locked'); }
+  // No lock on Windows, on a Mac with no way to open it (no face service, no Touch ID), or when
+  // switched off in Settings: straight into work.
+  if (!lockOn()) Portal.disable();
   else Portal.lock({ scanNow: true }); // just opened Bipolar: you're here, look straight away
   cfg.ui.font = cfg.ui.font || (IS_WIN ? 'cascadia' : 'sfmono'); // the system terminal's font by default
   await Promise.all(["13px 'SF Mono Terminal'", "bold 13px 'SF Mono Terminal'", "13px 'JetBrains Mono'", "13px 'Geist Mono'"].map((f) => document.fonts.load(f).catch(() => {})));

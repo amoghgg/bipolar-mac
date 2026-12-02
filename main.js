@@ -18,6 +18,11 @@ const SOCK = IS_WIN
   : path.join(CONFIG_DIR, 'ptyd.sock');
 const HOOK_BIN = path.join(HOME, '.config', 'switchboard', 'bin', IS_WIN ? 'sb-hook.ps1' : 'sb-hook');
 const DAEMON_VERSION = 4;
+// Which build this is (written by `npm run release`; a dev checkout reads git instead).
+const BUILD = (() => {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'build-info.json'), 'utf8')); } catch {}
+  try { return { commit: require('child_process').execFileSync('git', ['-C', __dirname, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', timeout: 2000 }).trim(), dev: true }; } catch { return {}; }
+})();
 
 const expand = (p) => (p && p.startsWith('~') ? path.join(HOME, p.slice(1)) : p);
 // Paths are shown and stored with forward slashes everywhere; Node on Windows accepts them.
@@ -283,6 +288,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: false,
+      devTools: !app.isPackaged,
     },
   });
   if (IS_WIN) win.setMenuBarVisibility(false); // shortcuts still work; Alt stays free for the terminal
@@ -422,7 +428,8 @@ function buildMenu() {
         { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: send('font', 0) },
         { type: 'separator' },
         { role: 'togglefullscreen' },
-        { role: 'toggleDevTools' },
+        // Developer tools give full control of the app (past the lock), so only dev runs have them.
+        ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' }]),
       ],
     },
     { role: 'windowMenu' },
@@ -543,7 +550,10 @@ function accountName() {
 }
 ipcMain.handle('env', () => {
   if (IS_WIN) try { if (!fs.existsSync(LIGHT_SETTINGS)) fs.writeFileSync(LIGHT_SETTINGS, '{"theme":"light"}'); } catch {}
-  return { home: HOME, version: app.getVersion(), hooks: hooksRegistered(), platform: process.platform, lightSettings: slash(LIGHT_SETTINGS), lock: !IS_WIN, accountName: accountName() };
+  // The lock needs a way to open it: the face service (the owner's own, optional) or Touch ID.
+  const face = !IS_WIN && fs.existsSync(faceCfg().apiDir);
+  return { home: HOME, version: app.getVersion(), build: BUILD, hooks: hooksRegistered(), platform: process.platform, lightSettings: slash(LIGHT_SETTINGS),
+    lock: !IS_WIN && (face || touchAvailable()), face, accountName: accountName() };
 });
 ipcMain.handle('hooks:register', () => { try { return registerHooks(); } catch (e) { return { ok: false, error: e.message }; } });
 ipcMain.handle('daemon:hello', async () => { if (!sock) await connectDaemon(); return hello(); });
@@ -811,6 +821,7 @@ async function facePost(route, body) {
 // Several reference templates (learned from real unlocks) and one 1:N search per frame.
 const faceIds = (c = faceCfg()) => [...new Set([...(c.faceIds || []), ...(c.faceId ? [c.faceId] : [])])];
 const MAX_TEMPLATES = 6;
+let lastMatchAt = 0;
 const faceLog = (line) => { try { fs.appendFileSync(path.join(CONFIG_DIR, 'face-unlock.log'), `${new Date().toISOString()} ${line}\n`); } catch {} };
 
 ipcMain.handle('face:state', () => { const c = faceCfg(); return { enrolled: faceIds(c).length > 0, threshold: c.threshold }; });
@@ -823,10 +834,16 @@ async function register(image) {
   saveFace({ faceIds: [...faceIds(c), r.body.face_id].slice(-MAX_TEMPLATES), faceId: null, enrolledAt: c.enrolledAt || new Date().toISOString() });
   return { ok: true };
 }
-ipcMain.handle('face:enroll', async (_e, image) => { try { return await register(image); } catch (e) { return { ok: false, error: e.message }; } });
+ipcMain.handle('face:enroll', async (_e, image) => {
+  // A new face is only learned right after Touch ID (on Macs that have it), so whoever is sitting
+  // at an unlocked Mac can't enrol their own face when the saved one is missing.
+  if (touchAvailable() && Date.now() - touchOkAt > 2 * 60000) return { ok: false, error: 'touch' };
+  try { return await register(image); } catch (e) { return { ok: false, error: e.message }; }
+});
 ipcMain.handle('face:learn', async (_e, image) => {
   // After a successful but not-so-confident unlock, keep that frame as another reference.
   if (faceIds().length >= MAX_TEMPLATES) return { ok: false, error: 'enough templates' };
+  if (Date.now() - lastMatchAt > 10000) return { ok: false, error: 'no recent unlock' }; // only a frame that just unlocked
   try { const r = await register(image); faceLog(`learned a new reference (${faceIds().length} total)`); return r; } catch (e) { return { ok: false, error: e.message }; }
 });
 // Keep the model hot: macOS pages out idle processes, which made the first frame take seconds.
@@ -856,15 +873,19 @@ ipcMain.handle('face:verify', async (_e, image) => {
     }
     const similarity = mine.length ? Math.max(...mine.map((m) => m.similarity)) : 0;
     const match = similarity >= c.threshold;
+    if (match && similarity >= 0.56) lastMatchAt = Date.now();
     faceLog(`sim ${similarity.toFixed(3)} ${match ? 'MATCH' : 'no'} (${Date.now() - t0}ms, ${ids.size} refs)`);
     return { ok: true, face: true, similarity, match };
   } catch (e) { return { ok: false, error: e.message }; }
 });
 ipcMain.handle('face:reset', () => { saveFace({ faceId: null, faceIds: [] }); return true; });
-ipcMain.handle('touchid', async () => {
+let touchOkAt = 0; // last time Touch ID passed: teaching Bipolar a face needs the owner's finger first
+const touchAvailable = () => { try { return !IS_WIN && systemPreferences.canPromptTouchID(); } catch { return false; } };
+ipcMain.handle('touchid', async (_e, o = {}) => {
   try {
-    if (!systemPreferences.canPromptTouchID()) return { ok: false, error: 'Touch ID is not available' };
-    await systemPreferences.promptTouchID('open Bipolar');
+    if (!touchAvailable()) return { ok: false, unavailable: true, error: 'Touch ID is not available' };
+    await systemPreferences.promptTouchID(o.reason === 'teach Bipolar your face' ? o.reason : 'open Bipolar');
+    touchOkAt = Date.now();
     return { ok: true };
   } catch (e) { return { ok: false, error: 'Touch ID was cancelled' }; }
 });

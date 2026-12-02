@@ -355,3 +355,6 @@ body[data-section='personal'] .task.working .t-line { color: var(--peach); }
 #drawer-diff .fh { color: var(--text); font-weight: 600; margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
 #drawer-diff .mt { color: var(--text-3); opacity: .7; }
 #drawer-diff .dim { color: var(--text-3); }
+
+/* which build this is, quietly under Settings */
+.set-build { margin: 14px 2px 0; font: 400 11px/1.4 var(--font-meta); color: var(--text-3); }

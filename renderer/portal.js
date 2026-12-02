@@ -22,6 +22,8 @@ const Portal = (() => {
   let suggest = '';
   let onName = () => {};
   let naming = false;
+  let enabled = true;  // false: no way to unlock on this Mac (no face service, no Touch ID), so no lock
+  let face = true;     // the face service is installed; without it Touch ID alone opens Bipolar
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function greeting() {
@@ -66,10 +68,12 @@ const Portal = (() => {
   let scanToken = 0;
   let lastWake = 0;
   const SCAN_MS = 15000;
+  const LEARN_MIN = 0.56;
   function stopScan() { scanToken++; running = false; stopCamera(); }
 
   async function scan() {
     if (naming || el('portal').hidden || el('portal').classList.contains('opening') || running) return;
+    if (!face) return show('looking', 'Use Touch ID to open.');
     const token = ++scanToken;
     running = true;
     lastSim = 0;
@@ -106,10 +110,11 @@ const Portal = (() => {
         continue;
       }
       if (!r.face) { lastSim = 0; show('looking', 'Look at your Mac'); await wait(120); continue; }
-      // One frame over the bar is enough; a less-than-certain pass teaches the portal this look.
-      // Two steady frames just under the bar also count (ArcFace puts other people far below 0.44).
-      if (r.match || (r.similarity >= 0.44 && lastSim >= 0.44)) {
-        if (r.similarity < 0.68) sb.face.learn(img);
+      // Only a frame over the real bar opens it. A pass that is clearly you but not certain
+      // teaches the portal this look; a borderline one never does, so a look-alike who scrapes
+      // through once can't become a reference face.
+      if (r.match) {
+        if (r.similarity >= LEARN_MIN && r.similarity < 0.68) sb.face.learn(img);
         sb.face.remember(img); // used only to keep the model warm between unlocks
         return open('face');
       }
@@ -133,12 +138,17 @@ const Portal = (() => {
     show('looking', 'First time here. Bipolar needs to learn your face.');
   }
   async function enroll() {
-    const img = frame();
-    if (!img) return show('looking', 'The camera isn’t ready yet.', 'warn');
+    if (!frame()) return show('looking', 'The camera isn’t ready yet.', 'warn');
     el('pt-enroll').disabled = true;
+    // Only the Mac's owner may teach it a face: Touch ID first (Bipolar checks this again itself).
+    show('verifying', 'Confirm with Touch ID to teach Bipolar your face…');
+    const t = await sb.touchId({ reason: 'teach Bipolar your face' });
+    if (!t.ok && !t.unavailable) { el('pt-enroll').disabled = false; return show('fail', 'Touch ID is needed before Bipolar learns a face.', 'warn'); }
+    const img = frame();
     show('verifying', 'Learning your face…');
-    const r = await sb.face.enroll(img);
+    const r = img ? await sb.face.enroll(img) : { ok: false };
     el('pt-enroll').disabled = false;
+    if (r.error === 'touch') return show('fail', 'Touch ID is needed before Bipolar learns a face.', 'warn');
     if (!r.ok) return show('fail', 'Couldn’t see a face clearly. Face the camera in good light.', 'warn');
     el('pt-enroll').hidden = true;
     mode = 'verify';
@@ -190,14 +200,20 @@ const Portal = (() => {
     el('portal').hidden = true;
     el('portal').classList.remove('opening');
     document.body.classList.remove('locked');
+    el('app').inert = false;
     onOpen(how);
   }
 
   let lockedAt = 0;
   function lock({ scanNow = false } = {}) {
+    if (!enabled) return;
     stopScan();
     lockedAt = Date.now();
     document.body.classList.add('locked');
+    // Nothing behind the lock may take keys or clicks: a terminal that kept focus used to receive
+    // whatever was typed on the lock screen (an Enter to wake it could answer Claude's prompt).
+    el('app').inert = true;
+    if (el('app').contains(document.activeElement)) document.activeElement.blur();
     el('portal').hidden = false;
     el('portal').classList.remove('opening');
     const [q, who] = EPIGRAPHS[Math.floor(Date.now() / 864e5) % EPIGRAPHS.length];
@@ -207,7 +223,7 @@ const Portal = (() => {
     tickClock();
     el('pt-enroll').hidden = true;
     if (!name) return askName();
-    show('looking', 'Locked. Move the mouse or press a key to look.');
+    show('looking', face ? 'Locked. Move the mouse or press a key to look.' : 'Locked. Use Touch ID to open.');
     if (scanNow) scan();
   }
 
@@ -218,6 +234,9 @@ const Portal = (() => {
     name = opts.name || '';
     suggest = opts.suggest || '';
     onName = opts.onName || onName;
+    enabled = opts.enabled !== false;
+    face = opts.face !== false;
+    if (!face) el('pt-touch').classList.add('primary');
     el('pt-who').addEventListener('submit', saveName);
     setInterval(tickClock, 10000);
     el('pt-touch').addEventListener('click', touch);
@@ -237,6 +256,7 @@ const Portal = (() => {
   }
 
   function rename(n) { name = n; greet(); }
+  function disable() { enabled = false; stopScan(); el('portal').hidden = true; document.body.classList.remove('locked'); el('app').inert = false; }
 
-  return { init, lock, scan, stats, rename, get locked() { return !el('portal').hidden; } };
+  return { init, lock, scan, stats, rename, disable, enable: () => { enabled = true; }, get locked() { return !el('portal').hidden; } };
 })();
