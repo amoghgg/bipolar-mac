@@ -20,7 +20,7 @@ const HOOK_BIN = path.join(HOME, '.config', 'switchboard', 'bin', IS_WIN ? 'sb-h
 const DAEMON_VERSION = 4;
 // Which build this is (written by `npm run release`; a dev checkout reads git instead).
 const BUILD = (() => {
-  try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'build-info.json'), 'utf8')); } catch {}
+  if (app.isPackaged) try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'build-info.json'), 'utf8')); } catch {}
   try { return { commit: require('child_process').execFileSync('git', ['-C', __dirname, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', timeout: 2000 }).trim(), dev: true }; } catch { return {}; }
 })();
 

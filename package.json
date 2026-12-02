@@ -9,7 +9,7 @@
     "start": "electron .",
     "release": "node scripts/release.js",
     "rebuild": "electron-rebuild -f -w node-pty",
-    "package": "electron-packager . Bipolar --platform=darwin --overwrite --out=dist --icon=build/icon.icns --app-bundle-id=com.amoghbajpai.switchboard --no-asar --extend-info=build/Info.extra.plist --ignore=^/dist --ignore=^/\\.git --ignore=^/scripts && rm -rf /Applications/Bipolar.app && cp -R dist/Bipolar-darwin-$(node -p process.arch)/Bipolar.app /Applications/ && chmod +x /Applications/Bipolar.app/Contents/Resources/app/node_modules/node-pty/prebuilds/darwin-*/spawn-helper",
+    "package": "node -e \"const c=require('child_process').execSync('git rev-parse --short HEAD').toString().trim();require('fs').writeFileSync('build-info.json',JSON.stringify({version:require('./package.json').version,commit:c}))\" && electron-packager . Bipolar --platform=darwin --overwrite --out=dist --icon=build/icon.icns --app-bundle-id=com.amoghbajpai.switchboard --no-asar --extend-info=build/Info.extra.plist --ignore=^/dist --ignore=^/\\.git --ignore=^/scripts && rm -rf /Applications/Bipolar.app && cp -R dist/Bipolar-darwin-$(node -p process.arch)/Bipolar.app /Applications/ && chmod +x /Applications/Bipolar.app/Contents/Resources/app/node_modules/node-pty/prebuilds/darwin-*/spawn-helper",
     "postinstall": "node -e \"if(process.platform==='darwin')for(const a of ['arm64','x64'])try{require('fs').chmodSync('node_modules/node-pty/prebuilds/darwin-'+a+'/spawn-helper',0o755)}catch{}\""
   },
   "dependencies": {
